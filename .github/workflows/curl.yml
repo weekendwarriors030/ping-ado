@@ -20,17 +20,24 @@ jobs:
     # The type of runner that the job will run on
     runs-on: ubuntu-latest
 
-    # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4
-
-      # Runs a single command using the runners shell
-      - name: Run a one-line script
-        run: echo Hello, world!
-
-      # Runs a set of commands using the runners shell
-      - name: Run a multi-line script
+      - name: Probe Azure DevOps branches, commits, pushes, and pull requests
+        shell: bash
+        env:
+          ADO_PAT: ${{ secrets.ADO_PAT }}
+          ADO_REST: https://dev.azure.com/kpn-irma/RoutIT%20Lib/_apis/git/repositories/Common
         run: |
-          echo Add other actions to build,
-          echo test, and deploy your project.
+          ado_get() {
+            echo "Probing $1"
+            curl --fail --silent --show-error \
+              --user ":${ADO_PAT}" \
+              "${ADO_REST}/$2" |
+              jq -er '.value | arrays | length | "Returned \(.) item(s)"'
+          }
+
+          status=0
+          ado_get branches 'refs?filter=heads%2F&api-version=7.1' || status=1
+          ado_get commits 'commits?%24top=5&api-version=7.1' || status=1
+          ado_get pushes 'pushes?%24top=5&api-version=7.1' || status=1
+          ado_get 'pull requests' 'pullrequests?searchCriteria.status=all&%24top=5&api-version=7.1' || status=1
+          exit "$status"
