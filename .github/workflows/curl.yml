@@ -21,23 +21,43 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Probe Azure DevOps branches, commits, pushes, and pull requests
+      - name: Probe Azure DevOps identity, organization, projects, and Git
         shell: bash
         env:
           ADO_PAT: ${{ secrets.ADO_PAT }}
-          ADO_REST: https://dev.azure.com/kpn-irma/RoutIT%20Lib/_apis/git/repositories/Common
+          ADO_BASE_URL: https://dev.azure.com/kpn-irma
+          ADO_PROJECT: RoutIT%20Lib
+          ADO_REPOSITORY: Common
         run: |
+          org_api="${ADO_BASE_URL}/_apis"
+          repo_api="${ADO_BASE_URL}/${ADO_PROJECT}/_apis/git/repositories/${ADO_REPOSITORY}"
+          profile_api='https://app.vssps.visualstudio.com/_apis/profile'
+          core_area_id='79134c72-4a58-4b42-976c-04e7115f32bf'
+          list_summary='.value | arrays | length | "Returned \(.) item(s)"'
+
           ado_get() {
             echo "Probing $1"
             curl --fail --silent --show-error \
               --user ":${ADO_PAT}" \
-              "${ADO_REST}/$2" |
-              jq -er '.value | arrays | length | "Returned \(.) item(s)"'
+              --header 'Accept: application/json' \
+              --write-out '%{stderr}HTTP %{response_code}\n' \
+              "$2" |
+              jq -er "${3:-$list_summary}"
           }
 
           status=0
-          ado_get branches 'refs?filter=heads%2F&api-version=7.1' || status=1
-          ado_get commits 'commits?%24top=5&api-version=7.1' || status=1
-          ado_get pushes 'pushes?%24top=5&api-version=7.1' || status=1
-          ado_get 'pull requests' 'pullrequests?searchCriteria.status=all&%24top=5&api-version=7.1' || status=1
+          ado_get 'user profile' "${profile_api}/profiles/me?api-version=7.1" \
+            '.id | strings | "Profile ID \(.)"' || status=1
+          ado_get 'organization URL' "${org_api}/resourceAreas/${core_area_id}?api-version=7.1-preview.1" \
+            '.locationUrl | strings' || status=1
+          ado_get 'organization login' "${org_api}/connectionData?api-version=7.1-preview.1" \
+            '.authenticatedUser.id | strings | "Authenticated user ID \(.)"' || status=1
+          ado_get projects "${org_api}/projects?api-version=7.1" || status=1
+          ado_get 'target project' "${org_api}/projects/${ADO_PROJECT}?api-version=7.1" \
+            '.name | strings | "Project \(.)"' || status=1
+
+          ado_get branches "${repo_api}/refs?filter=heads%2F&api-version=7.1" || status=1
+          ado_get commits "${repo_api}/commits?%24top=5&api-version=7.1" || status=1
+          ado_get pushes "${repo_api}/pushes?%24top=5&api-version=7.1" || status=1
+          ado_get 'pull requests' "${repo_api}/pullrequests?searchCriteria.status=all&%24top=5&api-version=7.1" || status=1
           exit "$status"
