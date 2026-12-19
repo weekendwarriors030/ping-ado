@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Probe Azure DevOps identity, organization, projects, and Git
+      - name: Probe Azure DevOps health, organization login, projects, and Git
         shell: bash
         env:
           ADO_PAT: ${{ secrets.ADO_PAT }}
@@ -31,7 +31,6 @@ jobs:
         run: |
           org_api="${ADO_BASE_URL}/_apis"
           repo_api="${ADO_BASE_URL}/${ADO_PROJECT}/_apis/git/repositories/${ADO_REPOSITORY}"
-          profile_api='https://app.vssps.visualstudio.com/_apis/profile'
           core_area_id='79134c72-4a58-4b42-976c-04e7115f32bf'
           list_summary='.value | arrays | length | "Returned \(.) item(s)"'
 
@@ -46,12 +45,23 @@ jobs:
           }
 
           status=0
-          ado_get 'user profile' "${profile_api}/profiles/me?api-version=7.1" \
-            '.id | strings | "Profile ID \(.)"' || status=1
+          echo 'Probing public Azure DevOps service health'
+          health_code=$(curl --silent --show-error --output /dev/null \
+            --write-out '%{response_code}' \
+            'https://status.dev.azure.com/_apis/status/health?api-version=7.1-preview.1') || status=1
+          echo "HTTP ${health_code}"
+          [[ "$health_code" == 200 ]] || status=1
+
+          echo 'Probing organization login'
+          curl --fail-with-body --silent --show-error --include \
+            --user ":${ADO_PAT}" \
+            --header 'Accept: application/json' \
+            --write-out '\n' \
+            "${org_api}/connectionData?api-version=7.1-preview.1" |
+            sed 's/^Set-Cookie:.*/Set-Cookie: [redacted]/I' || status=1
+
           ado_get 'organization URL' "${org_api}/resourceAreas/${core_area_id}?api-version=7.1-preview.1" \
             '.locationUrl | strings' || status=1
-          ado_get 'organization login' "${org_api}/connectionData?api-version=7.1-preview.1" \
-            '.authenticatedUser.id | strings | "Authenticated user ID \(.)"' || status=1
           ado_get projects "${org_api}/projects?api-version=7.1" || status=1
           ado_get 'target project' "${org_api}/projects/${ADO_PROJECT}?api-version=7.1" \
             '.name | strings | "Project \(.)"' || status=1
